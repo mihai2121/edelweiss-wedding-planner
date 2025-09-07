@@ -9,9 +9,7 @@ const app = express();
 const server = http.createServer(app);
 const socketIo = require('socket.io');
 const session = require('express-session'); 
-const io = socketIo(server, {
-    transports: ['websocket']
-});
+const io = socketIo(server);
 
 const PORT = process.env.PORT || 3000;
 const dataFolder = path.join(__dirname, 'data');
@@ -40,6 +38,14 @@ app.use(session({
     }
 }));
 
+// Add this middleware before your routes
+app.use((req, res, next) => {
+    res.header('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.header('Pragma', 'no-cache');
+    res.header('Expires', '0');
+    next();
+});
+
 // Add this middleware function after your session configuration
 const requireAuth = (req, res, next) => {
     if (req.session && req.session.isAuthenticated) {
@@ -49,9 +55,14 @@ const requireAuth = (req, res, next) => {
     }
 };
 
-// Serve client-side socket.io script
-app.get('/socket.io/socket.io.js', (req, res) => {
-    res.sendFile(path.join(__dirname, '/node_modules/socket.io/client-dist/socket.io.js'));
+app.get('/check-auth', (req, res) => {
+    console.log('Check auth request received');
+    console.log('Session:', req.session);
+    console.log('Is authenticated:', req.session && req.session.isAuthenticated);
+    
+    res.json({
+        authenticated: !!(req.session && req.session.isAuthenticated)
+    });
 });
 
 // Handle real-time connections
@@ -93,23 +104,35 @@ io.on('connection', (socket) => {
     });
 });
 
-// Route to render login page
+// Route to render login page or redirect if already logged in
 app.get('/', (req, res) => {
-    res.render('login');
+    console.log('Root route accessed');
+    console.log('Session:', req.session);
+    console.log('Is authenticated:', req.session && req.session.isAuthenticated);
+    
+    // Check if user is already logged in
+    if (req.session && req.session.isAuthenticated) {
+        console.log('User is authenticated, redirecting to dashboard');
+        return res.redirect('/admin-dashboard');
+    }
+    
+    // User is not logged in, show the login page
+    console.log('User is not authenticated, showing login page');
+    res.render('login', { error: null });
 });
 
 // Route to handle login form submission
 app.post('/login', (req, res) => {
     const { username, password } = req.body;
 
-    if (username === 'admin' && password === 'admin') {
+    if (username === 'irina' && password === 'Sasuke29') {
         // Set authentication in session
         req.session.isAuthenticated = true;
         req.session.username = username;
         
         res.redirect('/admin-dashboard');
     } else {
-        res.render('login', { error: 'Invalid username or password' });
+        res.render('login', { error: 'Datele introduse nu sunt corecte' });
     }
 });
 
@@ -242,11 +265,20 @@ app.post('/create-event', requireAuth, upload.single('eventFile'), (req, res) =>
         const sheet = workbook.Sheets[sheetName];
         const rows = xlsx.utils.sheet_to_json(sheet, { header: 1 });
 
-        const guests = rows.slice(1).map(row => ({
-            name: row[0],
-            tableNumber: row[1],
-            arrived: false
-        }));
+        const guests = rows.slice(1)
+            .filter(row => {
+                // Filter out rows where all columns are empty or undefined
+                return row && row.some(cell => cell !== undefined && cell !== null && cell.toString().trim() !== '');
+            })
+            .map(row => ({
+                name: (row[0] || '').toString().trim(),
+                tableNumber: (row[1] || '').toString().trim(),
+                arrived: false
+            }))
+            .filter(guest => {
+                // Additional filter to ensure we have at least a name
+                return guest.name !== '';
+            });
 
         const eventData = {
             eventName: eventName,
